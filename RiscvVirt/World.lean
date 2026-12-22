@@ -95,7 +95,9 @@ structure World where
   dev : Slot → Device
   /--
   The timer counter. The only thing the specification says about it is that
-  it never goes backwards. How fast it runs is not specified.
+  it never goes backwards. How fast it runs is not specified. It is kept as an
+  unbounded number and software reads its low 64 bits, so a read can be smaller
+  than an earlier one once the counter passes 2^64.
   -/
   time : Nat
   /-- What the wall clock shows now: nanoseconds since the start of 1970. -/

@@ -33,7 +33,9 @@ The machine promises less than the official specification, on purpose:
   bits at will. Software that enables interrupts therefore reaches `undefined`.
 * **Counters are unknown.** The cycle and instruction counters may hold
   anything; QEMU derives them from the host clock.
-* **Time only moves forward.** Nothing is said about how fast.
+* **The timer only moves forward.** Nothing is said about how fast, and a
+  read gives its low 64 bits. The wall clock may be set to any value, also an
+  earlier one.
 * **One shared access per instruction, and it comes last.** See below.
 
 The transition itself is always the official `try_step`, unchanged. The

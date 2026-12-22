@@ -70,8 +70,10 @@ every register read of the reset and of the first recorded program. What was
 compared with QEMU is the state AFTER the reset: the replay test starts the
 model from a state with these eight at zero and compares what the reset makes
 of it with QEMU at the first instruction of the image. That comparison is
-partial. Compared are the pending and environment configuration registers
-as QEMU logged them at entry, and the control registers that the recorded
+partial. The interrupt lines pending at entry are not compared but taken
+from QEMU's log (the replay raises in the model the lines QEMU shows), and
+the environment configuration constant is checked against that log. Compared
+are the control registers that the recorded
 program `tests/replay/basic.S` reads into general registers, where the
 replay compares them. Not compared: of the eight zero assumptions, `hvip`,
 `minstretcfg`, `pmpcfg2` and `pmpaddr1` to `pmpaddr15`; and of what the reset

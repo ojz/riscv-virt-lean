@@ -3,9 +3,13 @@ import RiscvVirt.World
 /-!
 # Bottom specification: the QEMU configuration that is described
 
-The device facts below were measured from QEMU 11.1.0 by the replay test
-(`tests/replay/basic.S`): a program read each device's registers on QEMU, and
-`RiscvVirt/Replay.lean` checks that the model returns the same values.
+The device facts below were measured from QEMU 11.1.0. Part of them is checked
+by the replay test (`tests/replay/basic.S`): that program reads, on QEMU, the
+identification registers of the three devices and the largest size of the
+first queue of the network device, and `RiscvVirt/Replay.lean` checks that the
+model returns the same values. The rest (the vendor of the other two devices,
+the other queue sizes, the configuration space: hardware address and disk
+size) was read from QEMU's monitor and source and is not checked by a replay.
 
 The configuration they belong to:
 

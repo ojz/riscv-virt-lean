@@ -144,9 +144,10 @@ def fill (ram : Ram) : List Region → List Byte → Ram
   | r :: rs, bytes => fill (ram.write r.addr (bytes.take r.len)) rs (bytes.drop r.len)
 
 /--
-The device hands back the in-flight chain named `head`, having written `out`
-into its writable part. Chains may come back in any order. The buffer contents
-are written first, then the entry in the device area, then the new index.
+The device hands back the chain `c`, having written `out` into its writable
+part. Chains may come back in any order. The buffer contents are written
+first, then the entry in the device area, then the new index. That `c` is in
+flight is checked by the callers, not here. No interrupt is raised here.
 -/
 def complete (ram : Ram) (q : Queue) (c : Chain) (out : List Byte) : Queue × Ram :=
   let ram := fill ram c.writable out

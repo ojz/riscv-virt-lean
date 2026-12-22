@@ -13,16 +13,19 @@ limits.
 - **Memory from 128 MiB to 2 GiB.**
 - **The device tree names one memory region.** The start assumes the tree
   that QEMU leaves in memory names exactly one region, in one entry, and
-  tells the truth about it. A machine that describes memory in pieces, or
-  reserves parts of it, is outside the description.
+  tells the truth about it. A machine that describes memory in pieces is
+  outside the description. Reservations in the tree are not read: memory a
+  tree reserves is treated as ordinary memory. With QEMU and no firmware
+  nothing is reserved.
 - **No firmware before the image.**
 - **No traps and no interrupts.** Anything other than a plainly completed
   instruction is undefined. Software must poll.
 - **Only memory, the three devices, the timer counter and the clock can be
   reached.** Every other address is undefined: the serial port, the
   interrupt controller, the rest of the timer and of the clock, power-off.
-- **No time in seconds.** The timer only moves forward; the processor's
-  cycle and instruction counters may hold anything.
+- **No time in seconds.** The timer only moves forward and is read as its
+  low 64 bits; the wall clock may jump to any value; the processor's cycle
+  and instruction counters may hold anything.
 - **An instruction as one indivisible step is an argument in prose**
   (`RiscvVirt/Machine.lean`). It has a known gap, described there: it holds
   only for an instruction that makes at most one access to buffers that were
@@ -76,10 +79,22 @@ limits.
   disk size from QEMU's monitor is not covered.
 - **A single queue cannot be switched off and set up again**, and the status
   register is written only in the standard order.
-- **Driver rules.** Queues of at least two entries; no two requests in
-  flight on the block device that touch a common sector when one of them
-  writes; frames of at most 1,514 bytes; receive buffers with room for
-  1,526 bytes.
+- **Driver rules.** At most one chain fewer than the queue has slots may
+  be offered, or returned and not yet read, at any moment: the model lets
+  the device scribble over the slot it will fill next, which no real device
+  does to an unread entry (see `Action.scribble`). All memory lent to the
+  devices must be pairwise disjoint, also within one chain. The driver
+  zeroes the ring indices before a queue is made ready. No two requests in
+  flight on the block device touch a common sector when one of them writes.
+  Transmitted frames have 14 to 1,514 bytes; a received frame may have any
+  length that fits, also less than an Ethernet header; receive buffers have
+  room for 1,526 bytes. An interrupt may be flagged at any time or never, so
+  a driver polls.
+- **That a machine at the start exists is not shown here.** The start
+  conditions of `PowerOn.lean` are a predicate; a statement proved from
+  them is empty if nothing satisfies them. The replays show that the
+  recorded QEMU runs fit the conditions that the replay checks, not all
+  of them.
 - **Nothing is assumed about the bytes of the entropy device.** In
   particular not that they are unpredictable.
 

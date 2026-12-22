@@ -110,7 +110,12 @@ structure Device where
   driverFeatures : Nat := 0
   queueSel : Nat := 0
   queues : List Queue
-  /-- Bit 0: a buffer was returned. Bit 1: the configuration changed. -/
+  /--
+  The interrupt status bits. In the standard bit 0 means a buffer was returned
+  and bit 1 that the configuration changed. In this model only the free action
+  `interrupt` sets them, at any moment the device is running, also spuriously
+  or never: returning a buffer does not set bit 0 by itself.
+  -/
   interruptStatus : Nat := 0
   /-- Block device only: the content of the disk, by byte offset. -/
   disk : Nat → Byte := fun _ => 0
@@ -304,9 +309,15 @@ inductive Action where
   Write arbitrary bytes into the slot of the device area that the next returned
   chain will use. A real device fills that slot before it publishes it, so
   software that looks at it early may see a half-written entry.
+
+  This is allowed whether or not a chain is in flight. When as many returned
+  entries are unread as the queue has slots, that slot is the oldest unread
+  entry, and this action destroys it. No conforming device does that; the model
+  is freer than any device here. A driver that is to be proved against it must
+  therefore keep at most `num - 1` chains offered or returned and unread.
   -/
   | scribble (queue : Nat) (bytes : List Byte)
-  /-- Raise interrupt bits (1, 2 or both). May happen at any time, also spuriously. -/
+  /-- Raise interrupt bits (1, 2 or both). May happen at any time while the device is running (status 15), also spuriously. -/
   | interrupt (bits : Nat)
   /-- Deliver a received frame into a receive buffer. The 12 header bytes are not specified. -/
   | netReceive (head : Nat) (header : List Byte) (frame : List Byte)

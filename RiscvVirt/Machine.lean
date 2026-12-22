@@ -262,7 +262,9 @@ def step (b : Board) (m : Machine) : Move → Outcome (Machine × List Event)
   | .device slot a => do
     let (world, events) ← m.world.act slot a
     pure ({ m with world := world }, events)
-  | .time d => pure ({ m with world := m.world.tick d }, [])
+  | .time d =>
+    let world := m.world.tick d
+    pure ({ m with world := world }, [.time world.time])
   | .counters cycle instret =>
     pure ({ m with regs := (m.regs.set Register.mcycle cycle).set Register.minstret instret }, [])
   | .pending bits =>

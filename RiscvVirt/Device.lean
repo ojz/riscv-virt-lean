@@ -16,7 +16,8 @@ notifications), 3.1 (initialisation), 4.2.2 (MMIO register layout, version 2),
 The model is deliberately narrow and deliberately permissive.
 
 * Narrow: it only defines behaviour for a driver that follows the standard's
-  rules and negotiates exactly the features in `Kind.wanted`. Anything else is
+  rules and negotiates exactly the features in `Kind.wanted`, or for the
+  block device those and "flush" (`Kind.accepts`). Anything else is
   `undefined`.
 * Permissive: where a real device has freedom (when to take a buffer, in what
   order to return buffers, whether to raise an interrupt), the model allows
@@ -54,6 +55,8 @@ inductive Kind where
 
 def featVersion1 : Nat := 2 ^ 32
 def featNetMac : Nat := 2 ^ 5
+/-- Block device: the driver may send flush requests (feature bit 9 of the standard). -/
+def featBlkFlush : Nat := 2 ^ 9
 
 namespace Kind
 
@@ -78,6 +81,15 @@ def wanted : Kind → Nat
   | net => featVersion1 + featNetMac
   | blk => featVersion1
   | entropy => featVersion1
+
+/--
+The feature sets a driver may negotiate with a device that offers `offered`:
+the set `wanted`, and for the block device also `wanted` with "flush", when
+the device offers it. Under any other set the model defines no behaviour.
+-/
+def accepts (k : Kind) (offered features : Nat) : Bool :=
+  features == k.wanted ||
+    (k == blk && features == featVersion1 + featBlkFlush && offered &&& featBlkFlush == featBlkFlush)
 
 end Kind
 
@@ -119,14 +131,42 @@ structure Device where
   interruptStatus : Nat := 0
   /-- Block device only: the content of the disk, by byte offset. -/
   disk : Nat → Byte := fun _ => 0
+  /--
+  Block device only: the content the disk had at power-on or, later, when the
+  last flush request succeeded. Nothing in this model reads it: the model has
+  no loss of power, and this field is a record, not a guarantee. It is too
+  generous in two cases: a write answered while a flush request is still
+  outstanding is counted, and a successful flush after a failed one counts
+  everything written before. With "flush" negotiated, QEMU 11.1.0 passes a
+  flush request to the host as a request to make everything written so far
+  permanent, and reports the host's failure as a failed request (measured
+  2026-12-22 with an injected error). What is permanent without a flush is
+  not measured and not claimed.
+  -/
+  flushed : Nat → Byte := fun _ => 0
+  /--
+  Per queue: the index of the driver's ring (the 16-bit number the driver
+  keeps two bytes into its ring) as it stood when the driver last notified
+  the device of that queue; 0 before the first notification. Nothing in this
+  model reads it, and the device stays free to take a chain it was never
+  told of. It is kept so that a statement can say which chains the device
+  has been told of. QEMU 11.1.0 did not send a frame offered on the transmit
+  queue until it was notified (measured 2026-12-22).
+  -/
+  noticed : List Nat := []
 
 namespace Device
 
-/-- A device as it is after power-on or reset. The disk content survives a reset. -/
+/--
+A device as it is after power-on. The disk content is given; what a flush has
+secured is that same content; no queue has been notified.
+-/
 def fresh (params : Params) (disk : Nat → Byte) : Device :=
   { params := params
     queues := List.replicate params.kind.numQueues {}
-    disk := disk }
+    disk := disk
+    flushed := disk
+    noticed := List.replicate params.kind.numQueues 0 }
 
 /-- The interrupt line of the device is raised exactly while this is true. -/
 def interruptLine (d : Device) : Bool :=
@@ -222,11 +262,12 @@ def writeStatus (d : Device) (v : Nat) : Outcome Device :=
     -- device's choice. The entropy device was measured on 2026-12-08 (QEMU
     -- 11.1.0, with a rate limit so that it held buffers at the reset): it
     -- forgets them and writes to none of them afterwards.
-    pure (fresh d.params d.disk)
+    -- The disk content and what a flush has secured survive a reset.
+    pure { fresh d.params d.disk with flushed := d.flushed }
   else if d.status == 0 && v == 1 then pure { d with status := 1 }
   else if d.status == 1 && v == 3 then pure { d with status := 3 }
   else if d.status == 3 && v == 11 then do
-    Outcome.require (d.driverFeatures == d.params.kind.wanted) "driver negotiated a feature set the model does not cover"
+    Outcome.require (d.params.kind.accepts d.params.offered d.driverFeatures) "driver negotiated a feature set the model does not cover"
     pure { d with status := 11 }
   else if d.status == 11 && v == 15 then pure { d with status := 15 }
   else .undefined "status written out of the standard set-up order"
@@ -252,7 +293,7 @@ def writeReg (ram : Ram) (d : Device) (off v : Nat) : Outcome Device :=
     Outcome.require (d.status == 15) "notification before the device is live"
     let q ← Outcome.orUndefined d.queues[v]? "notification for a queue that does not exist"
     Outcome.require q.cfg.ready "notification for a queue that is not ready"
-    pure d
+    pure { d with noticed := d.noticed.set v (ram.readLe (q.cfg.avail + 2) 2) }
   else if off == 0x064 then pure { d with interruptStatus := d.interruptStatus &&& (2 ^ 32 - 1 - v) }
   else if off == 0x070 then d.writeStatus v
   else if off == 0x080 then d.setQueue fun c => { c with desc := setLow c.desc v }
@@ -288,6 +329,13 @@ inductive Event where
   about dates need to see it.
   -/
   | clock (t : Nat)
+  /--
+  Time passed, and the timer now shows `t` (the whole number the machine
+  keeps, of which software reads the low 64 bits). Like the wall clock, not
+  something a device does; listed so that statements about durations can see
+  that time went by between two other events.
+  -/
+  | time (t : Nat)
 
 /--
 One step a live device may take by itself. Every argument that is not
@@ -326,7 +374,7 @@ inductive Action where
   /--
   Serve a block request. `fault = none`: the request succeeds. `fault = some
   junk`: the storage failed; the affected bytes become `junk` and the request
-  reports an error.
+  reports an error. A flush request affects no bytes: its `junk` is empty.
   -/
   | blkServe (head : Nat) (fault : Option (List Byte))
   /-- Fill an entropy buffer with at least one byte. -/
@@ -401,7 +449,8 @@ def diskWrite (disk : Nat → Byte) (start : Nat) (bytes : List Byte) : Nat → 
 
 /--
 The bytes of the disk a block request names, and whether it writes them;
-`none` if the request is neither a read nor a write. For a read the length is
+`none` if the request is neither a read nor a write (a flush names no
+bytes). For a read the length is
 the room the chain offers, less the status byte; for a write, the data after
 the 16-byte header.
 -/
@@ -462,7 +511,20 @@ def blkServe (d : Device) (ram : Ram) (head : Nat) (fault : Option (List Byte)) 
       Outcome.enabled (junk.length == n)
       let d' : Device := { d with disk := diskWrite d.disk start junk }
       d'.finish ram 0 q c [1] []
-  else .undefined "block request type other than read or write"
+  else if type == 4 then do                         -- flush
+    -- The standard (virtio 1.2, section 5.2.6) has the driver send a flush
+    -- only when the feature was negotiated, with sector 0 and without data.
+    Outcome.require (d.driverFeatures &&& featBlkFlush == featBlkFlush) "flush request without the flush feature"
+    Outcome.require (start == 0 && data.isEmpty) "flush request names a sector or carries data"
+    Outcome.require (cap == 1) "flush request has a device-writable part beyond the status byte"
+    match fault with
+    | none =>
+      let d' : Device := { d with flushed := d.disk }
+      d'.finish ram 0 q c [0] []
+    | some junk => do
+      Outcome.enabled junk.isEmpty
+      d.finish ram 0 q c [1] []
+  else .undefined "block request type other than read, write or flush"
 
 def entropyFill (d : Device) (ram : Ram) (head : Nat) (bytes : List Byte) :
     Outcome (Device × Ram × List Event) := do

@@ -64,11 +64,18 @@ limits.
 
 ## The devices
 
-- **One fixed set of features per device, and only split queues.** No
+- **One fixed set of features per device (the disk may add flush), and only
+  split queues.** No
   indirect descriptors, no event index, no packed queues, no offloads.
   Anything else is undefined.
 - **The disk is exactly 1 MiB and the network address is fixed.**
-- **The disk reads and writes only.** No flush, no loss of power.
+- **The disk reads, writes and flushes; there is no loss of power.** The
+  description records what the last successful flush secured, but nothing
+  in it loses power, so no statement here says what survives one. What is
+  permanent without a flush is not claimed. The recorded content is too
+  generous in two cases and must not be read as a guarantee: a write
+  answered while a flush is still outstanding is counted as flushed, and a
+  successful flush after a failed one is counted as flushing everything.
 - **A device takes a whole chain in one step.** QEMU reads a chain entry by
   entry while the program runs. A program that rewrites a chain it has
   offered, before the device takes it, can see behaviour the description
